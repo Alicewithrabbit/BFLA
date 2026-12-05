@@ -39,3 +39,5 @@ def register():
         from vllm.v1.core.sched.scheduler import Scheduler
         from .kv_repair import install_scheduler
         install_scheduler(Scheduler)
+        from .prefix_cache import install_scheduler as install_prefix_cache
+        install_prefix_cache(Scheduler)
