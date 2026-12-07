@@ -83,19 +83,36 @@ The vLLM 0.31 adapter supports fresh and chunked prefill, native prefix-cache
 hits and mixed prefill/decode batches. The [integration guide](vllm-integration/README.md)
 covers backend selection, alias KV and Qwen3.8-Flash-Next with native QSA decoding.
 
-## LongBench-v2 with a 1M-token context window
+## Evaluation with a 1M-token context window
 
-On Qwen3.8-Flash-Next-FP8, BFLA achieved a **2.50× speedup in mean time to first token (TTFT)** over dense FA3. All three prefill methods used native QSA decoding.
+We evaluated Qwen3.8-Flash-Next-FP8 on two NVIDIA H200 GPUs using vLLM 0.31, tensor parallelism of two, 4× YaRN scaling, and a 1,000,000-token context window. All runs used native QSA decoding and a 16,384-token chunked-prefill budget. BFLA used its default Ratio-K policy with a target ratio of 1/3, a 2K-token minimum, and a 32K-token maximum.
 
-| Prefill method | Accuracy | Mean TTFT (s) | Mean E2E (s) |
-|---|---:|---:|---:|
-| Dense (FA3) | 57.85% (291/503) | 18.557 | 21.156 |
-| QSA | **58.25% (293/503)** | 7.491 | 10.480 |
-| BFLA | 58.05% (292/503) | **7.432** | **10.193** |
+### LongBench-v2
 
-**Serving.** We ran vLLM 0.31 on two SM90 GPUs (NVIDIA H200, TP2, batch size 1) with a 1,000,000-token context limit, 4× YaRN scaling, a 16,384-token chunked-prefill budget, and prefix caching disabled. BFLA used its default Ratio-K settings: a target ratio of 1/3, a 2K-token minimum, and a 32K-token maximum.
+BFLA achieved a **2.50× speedup in mean time to first token (TTFT)** over dense FA3 and answered one more question correctly. Across all three prefill methods, accuracy differed by only two questions.
 
-**Evaluation.** We used the official zero-shot, non-CoT prompt for all 503 questions, with greedy decoding, thinking disabled, and a 2,048-token output limit. For the 33 prompts exceeding 997,952 input tokens, we kept the beginning and end.
+| Prefill method | Accuracy             | Mean TTFT (s) | Mean E2E (s) |
+| -------------- | -------------------- | ------------- | ------------ |
+| Dense (FA3)    | 57.85% (291/503)     | 18.557        | 21.156       |
+| QSA            | **58.25% (293/503)** | 7.491         | 10.480       |
+| BFLA           | 58.05% (292/503)     | **7.432**     | **10.193**   |
+
+We used the official zero-shot, non-CoT prompt for all 503 questions, with batch size 1, automatic prefix caching (APC) disabled, greedy decoding, thinking disabled, and a 2,048-token output limit. For the 33 prompts exceeding 997,952 input tokens, we kept the beginning and end.
+
+### DeepSWE 1.1
+
+With APC enabled, QSA solved 66 of 113 tasks and BFLA solved 65. Each method ran mini-SWE-agent once per task, and the benchmark verifier scored each submission.
+
+| Metric                         | QSA        | BFLA        |
+| ------------------------------ | ---------: | ----------: |
+| Tasks solved                   | **66/113** | 65/113      |
+| Pass rate                      | **58.41%** | 57.52%      |
+| Mean model calls per task      | 139.1      | **135.6**   |
+| Mean output tokens per task    | 132,276    | **124,012** |
+| Mean thinking tokens per task  | 81,508     | **75,656**  |
+| Mean agent time per task (min) | 59.1       | **56.4**    |
+
+Agent time includes model calls, tool execution, and waiting. Qwen reports **58.7%** for Flash-Next with mini-SWE-agent and a 256K context window. [Qwen model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#benchmark-results)
 
 For RULER, InfiniteBench, Terminal Bench 2.1, and operator-level latency comparisons, see the [BFLA paper](https://arxiv.org/abs/2605.12193).
 
