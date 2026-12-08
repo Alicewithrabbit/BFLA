@@ -36,7 +36,7 @@ class QueryReuseTests(unittest.TestCase):
         from bfla._kernels.selection import score_rows
         from bfla._kernels.features import score_index
         torch.manual_seed(289)
-        for g in (4, 6, 12):
+        for g in (4, 6, 8, 12):
             for dtype in (torch.float8_e4m3fn, torch.bfloat16):
                 for tied in (False, True):
                     q = torch.randn(139, 128, device='cuda')
