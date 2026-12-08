@@ -101,7 +101,7 @@ We used the official zero-shot, non-CoT prompt for all 503 questions, with batch
 
 ### DeepSWE 1.1
 
-With APC enabled, QSA solved 66 of 113 tasks and BFLA solved 65. Each method ran mini-SWE-agent once per task, and the benchmark verifier scored each submission.
+With APC enabled and up to four tasks running concurrently, QSA solved 66 of 113 tasks and BFLA solved 65. For both methods, mini-SWE-agent ran once per task with external network access disabled. The verifier applied each committed patch in a clean container. A task counted as solved if all required tests passed.
 
 | Metric                         | QSA        | BFLA        |
 | ------------------------------ | ---------: | ----------: |
@@ -114,7 +114,22 @@ With APC enabled, QSA solved 66 of 113 tasks and BFLA solved 65. Each method ran
 
 Agent time includes model calls, tool execution, and waiting. Qwen reports **58.7%** for Flash-Next with mini-SWE-agent and a 256K context window. [Qwen model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#benchmark-results)
 
-For RULER, InfiniteBench, Terminal Bench 2.1, and operator-level latency comparisons, see the [BFLA paper](https://arxiv.org/abs/2605.12193).
+### Terminal Bench 2.1
+
+With APC enabled and up to four tasks running concurrently, BFLA passed **78 of 89 tasks (87.64% pass@1)**, three more than QSA. Each method ran Claude Code once per task with a 250-turn limit. WebSearch and direct reads of images and PDFs were disabled.
+
+| Metric                             |    QSA |       BFLA |
+| ---------------------------------- | -----: | ---------: |
+| Tasks solved                       |  75/89 |  **78/89** |
+| Pass@1                             | 84.27% | **87.64%** |
+| Mean model calls per task          |   64.6 |   **57.4** |
+| Mean output tokens per task        | 78,078 | **74,554** |
+| Mean thinking tokens per task      | 74,125 | **53,153** |
+| Mean agent time per task (min)     |   30.7 |   **26.2** |
+
+Model calls and token counts include the main agent and its subagents. The difference in mean thinking length was concentrated in `code-from-image`, which both methods solved. QSA used nine subagents on this task, while BFLA used only the main agent. Across the other 88 tasks, QSA and BFLA averaged 52,910 and 53,422 thinking tokens per task, respectively.
+
+For RULER, InfiniteBench, and operator-level latency comparisons, see the [BFLA paper](https://arxiv.org/abs/2605.12193).
 
 ## Documentation
 
