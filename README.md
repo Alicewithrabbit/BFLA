@@ -106,7 +106,7 @@ With APC enabled and up to four tasks running concurrently, QSA solved 66 of 113
 | Metric                         | QSA        | BFLA        |
 | ------------------------------ | ---------: | ----------: |
 | Tasks solved                   | **66/113** | 65/113      |
-| Pass rate                      | **58.41%** | 57.52%      |
+| Pass@1                         | **58.41%** | 57.52%      |
 | Mean model calls per task      | 139.1      | **135.6**   |
 | Mean output tokens per task    | 132,276    | **124,012** |
 | Mean thinking tokens per task  | 81,508     | **75,656**  |
