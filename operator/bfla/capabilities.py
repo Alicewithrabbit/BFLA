@@ -36,10 +36,13 @@ def _supports(head_layout,config,device_capability,dtype,request_lengths,kv_leng
         reasons.append('Q/K/V dtype: only BF16 consumers are built')
     if not causal or softcap != 0 or custom_mask:
         reasons.append('attention semantics: causal, no softcap and no custom mask required')
-    if kv_layout not in ('ragged', 'padded', 'paged'):
+    if kv_layout == 'paged_nvfp4':
+        if (h.head_dim, h.selection_ratio) != (256, 8):
+            reasons.append('NVFP4 paged attention requires D256/G8')
+    elif kv_layout not in ('ragged', 'padded', 'paged'):
         reasons.append('KV layout: packed ragged, padded block64 or native paged tensors required')
-    if (h.head_dim, h.selection_ratio) not in ((256, 6), (256, 12), (512, 4)):
-        reasons.append('head dimension/GQA ratio: available paths are D256/G6,G12 and D512/G4')
+    if (h.head_dim, h.selection_ratio) not in ((256, 6), (256, 8), (256, 12), (512, 4)):
+        reasons.append('head dimension/GQA ratio: available paths are D256/G6,G8,G12 and D512/G4')
     if h.head_dim == 512 and (h.local_hq, h.local_hkv) not in ((8, 2), (4, 1), (2, 1)):
         reasons.append('D512 consumer supports local head shapes (8,2), (4,1), (2,1)')
     if h.consumer_ratio != h.selection_ratio and not (h.head_dim == 512 and h.selection_ratio == 4):

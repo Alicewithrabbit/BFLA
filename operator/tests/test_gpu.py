@@ -47,6 +47,12 @@ class GPUAttentionTests(unittest.TestCase):
     def test_d256_two_requests(self):
         self.check_case(HeadLayout.create(24,4,256),(2112,2176))
 
+    def test_d256_g8_packed_and_extended(self):
+        heads = HeadLayout.create(16,2,256)
+        self.check_case(heads, (2112,2176))
+        self.check_case(heads, (35,65), kv_lengths=(4097,4353),
+                        prompt_lengths=(8192,4353))
+
     def test_d512_two_requests_and_combined_configuration(self):
         self.check_case(HeadLayout.create(8,2,512),(2112,2176),
             BFLAConfig(index_dim=64,index_dtype='bf16',pool_block_size=128,query_tile_rows=256))
