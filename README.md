@@ -83,9 +83,19 @@ The vLLM 0.31 adapter supports fresh and chunked prefill, native prefix-cache
 hits and mixed prefill/decode batches. The [integration guide](vllm-integration/README.md)
 covers backend selection, alias KV and Qwen3.8-Flash-Next with native QSA decoding.
 
+## Serving configuration
+
+| Setting | Value |
+| --- | --- |
+| vLLM version | 0.31 |
+| Tensor parallelism | 2 |
+| Chunked prefill | Enabled |
+| `max_num_batched_tokens` | 16,384 tokens per scheduler step across all requests |
+| BFLA selection budget | Ratio-K of 1/3, minimum 2,048 and maximum 32,768 tokens |
+
 ## Evaluation with a 1M-token context window
 
-We evaluated Qwen3.8-Flash-Next-FP8 on two NVIDIA H200 GPUs using vLLM 0.31, tensor parallelism of two, 4× YaRN scaling, and a 1,000,000-token context window. All runs used native QSA decoding and a 16,384-token chunked-prefill budget. BFLA used its default Ratio-K policy with a target ratio of 1/3, a 2K-token minimum, and a 32K-token maximum.
+We evaluated Qwen3.8-Flash-Next-FP8 on two NVIDIA H200 GPUs with 4× YaRN scaling and a 1,000,000-token context window. All runs used native QSA decoding.
 
 ### LongBench-v2
 
@@ -128,6 +138,27 @@ With APC enabled and up to four tasks running concurrently, BFLA passed **78 of 
 | Mean agent time per task (min)     |   30.7 |   **26.2** |
 
 Model calls and token counts include the main agent and its subagents. The difference in mean thinking length was concentrated in `code-from-image`, which both methods solved. QSA used nine subagents on this task, while BFLA used only the main agent. Across the other 88 tasks, QSA and BFLA averaged 52,910 and 53,422 thinking tokens per task, respectively.
+
+## Comparison with Native Dense Prefill
+
+We evaluated Qwen3.8-27B in BF16 on two GPUs with a 262,144-token context window. Both methods used native decoding with automatic prefix caching (APC) enabled.
+
+### Terminal Bench 2.1 on Qwen3.8-27B
+
+BFLA passed **66 of 89 tasks (74.16% pass@1)**, two more than dense FA3. Both methods used Claude Code with thinking enabled and a 250-turn limit. WebSearch and direct reads of images and PDFs were disabled.
+
+|           **Metric**           | **Dense (FA3)** | **BFLA**   |
+| :----------------------------: | :-------------: | :--------: |
+|          Tasks solved          | 64/89           | **66/89**  |
+|             Pass@1             | 71.91%          | **74.16%** |
+|   Mean model calls per task    | 44.0            | **38.3**   |
+|  Mean output tokens per task   | **67,249**      | 67,265     |
+| Mean thinking tokens per task  | **53,151**      | 55,678     |
+| Mean agent time per task (min) | 26.8            | **23.1**   |
+
+BFLA required **13.0% fewer model calls** while generating nearly the same number of output tokens per task. Agent time includes model calls, tool execution, and waiting.
+
+Qwen reports **73.0%** on Terminal Bench 2.1 with the Terminus harness. [**Qwen model card**](https://huggingface.co/Qwen/Qwen3.8-27B#benchmark-results)
 
 For RULER, InfiniteBench, and operator-level latency comparisons, see the [BFLA paper](https://arxiv.org/abs/2605.12193).
 
