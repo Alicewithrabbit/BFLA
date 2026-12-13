@@ -143,22 +143,24 @@ Artificial Analysis reports **86.1%** for Qwen3.8-Flash-Next on Terminal Bench 2
 
 ## Comparison with Native Dense Prefill
 
-We evaluated Qwen3.8-27B in BF16 on two GPUs with a 262,144-token context window. Both methods used native decoding with automatic prefix caching (APC) enabled.
+We evaluated Qwen3.8-27B in BF16 on two NVIDIA H200 GPUs with a 262,144-token context window. Both methods used native decoding with automatic prefix caching (APC) enabled.
 
 ### Terminal Bench 2.1 on Qwen3.8-27B
 
-BFLA passed **66 of 89 tasks (74.16% pass@1)**, two more than dense FA3. Both methods used Claude Code with thinking enabled and a 250-turn limit. WebSearch and direct reads of images and PDFs were disabled.
+BFLA solved two more tasks than dense FA3 in each run, achieving **74.16% pass@1 (66/89)** in the first run and **76.40% (68/89)** in the second. Mean agent time per task was **13.5% lower** with BFLA than with dense FA3 in the first run (23.1 vs. 26.8 minutes) and **16.5% lower** in the second (23.6 vs. 28.3 minutes).
 
-|           **Metric**           | **Dense (FA3)** | **BFLA**   |
-| :----------------------------: | :-------------: | :--------: |
-|          Tasks solved          | 64/89           | **66/89**  |
-|             Pass@1             | 71.91%          | **74.16%** |
-|   Mean model calls per task    | 44.0            | **38.3**   |
-|  Mean output tokens per task   | **67,249**      | 67,265     |
-| Mean thinking tokens per task  | **53,151**      | 55,678     |
-| Mean agent time per task (min) | 26.8            | **23.1**   |
+Both methods used Claude Code with thinking enabled and a 250-turn limit. WebSearch and direct reads of images and PDFs were disabled.
 
-BFLA required **13.0% fewer model calls** while generating nearly the same number of output tokens per task. Agent time includes model calls, tool execution, and waiting.
+| Metric | Dense (FA3) · Run 1 | BFLA · Run 1 | Dense (FA3) · Run 2 | BFLA · Run 2 |
+| :--- | ---: | ---: | ---: | ---: |
+| Tasks solved | 64/89 | **66/89** | 66/89 | **68/89** |
+| Pass@1 | 71.91% | **74.16%** | 74.16% | **76.40%** |
+| Mean model calls per task | 44.0 | **38.3** | **38.2** | 38.6 |
+| Mean output tokens per task | **67,249** | 67,265 | **65,602** | 71,131 |
+| Mean thinking tokens per task | **53,151** | 55,678 | **53,675** | 57,980 |
+| Mean agent time per task (min) | 26.8 | **23.1** | 28.3 | **23.6** |
+
+Agent time includes model calls, tool execution, and waiting.
 
 Qwen reports **73.0%** on Terminal Bench 2.1 with the Terminus harness. [**Qwen model card**](https://huggingface.co/Qwen/Qwen3.8-27B#benchmark-results)
 
