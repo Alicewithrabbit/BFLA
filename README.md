@@ -139,6 +139,8 @@ With APC enabled and up to four tasks running concurrently, BFLA passed **78 of 
 
 Model calls and token counts include the main agent and its subagents. The difference in mean thinking length was concentrated in `code-from-image`, which both methods solved. QSA used nine subagents on this task, while BFLA used only the main agent. Across the other 88 tasks, QSA and BFLA averaged 52,910 and 53,422 thinking tokens per task, respectively.
 
+Artificial Analysis reports **86.1%** for Qwen3.8-Flash-Next on Terminal Bench 2.1 with the Terminus 2 harness. [**Benchmark results**](https://artificialanalysis.ai/evaluations/terminalbench-2-1)
+
 ## Comparison with Native Dense Prefill
 
 We evaluated Qwen3.8-27B in BF16 on two GPUs with a 262,144-token context window. Both methods used native decoding with automatic prefix caching (APC) enabled.
