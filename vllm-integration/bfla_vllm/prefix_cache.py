@@ -15,7 +15,7 @@ class PrefixPolicy:
     config: BFLAConfig
     ratio: int
     aligned_chunks: bool
-    final_page: int = 1
+    hybrid_page: int = 1
 
     @property
     def period(self):
@@ -24,7 +24,7 @@ class PrefixPolicy:
 
     @property
     def checkpoint_stride(self):
-        return lcm(self.period, self.final_page)
+        return lcm(self.period, self.hybrid_page)
 
     def limit(self, request):
         if (request.num_preemptions or request.resumable or request.mm_features
@@ -72,11 +72,11 @@ def _policy_for_scheduler(scheduler, config):
     if not compatible:
         return None
     return PrefixPolicy(config, ratio, aligned and config.short_full_threshold <= config.k_min,
-                        page if page % period else 1)
+                        page)
 
 
 def _align_hybrid_checkpoints(scheduler, policy):
-    """Keep a resumable state where a native page and a selection group both end."""
+    """Retain the last complete page and selection group before the protected tail."""
     split = scheduler._mamba_block_aligned_split
     coordinator = scheduler.kv_cache_manager.coordinator
     boundaries = coordinator.get_replay_boundaries
@@ -94,6 +94,10 @@ def _align_hybrid_checkpoints(scheduler, policy):
         checkpoint = policy.limit(request)
         if start >= checkpoint:
             return count
+        # Native page splits already preserve selection groups in this case.
+        # The last native checkpoint can still fall inside the protected tail.
+        if stride == policy.hybrid_page:
+            return min(count, checkpoint - start)
         # As with a partial native page, defer a short residual grant. A
         # full scheduling step can fit at least one stride by construction.
         if num_new_tokens < stride:
@@ -268,7 +272,7 @@ def install_scheduler(scheduler_cls):
         from .settings import Settings
         policy = _policy_for_scheduler(self, Settings.from_env().config)
         protect_cache(manager, policy, self.hash_block_size)
-        if policy is not None and policy.aligned_chunks and policy.final_page > 1:
+        if policy is not None and policy.aligned_chunks and self.need_mamba_block_aligned_split:
             _align_hybrid_checkpoints(self, policy)
         if policy is not None and self.scheduler_config.max_num_seqs > 1:
             _guard_recomputed_batches(self, policy)

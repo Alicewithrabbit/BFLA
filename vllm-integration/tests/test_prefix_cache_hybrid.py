@@ -37,17 +37,21 @@ class HybridPrefixCache(unittest.TestCase):
         return KVCacheManager(cfg, 131072, page, page, max_in_flight_tokens=16384), request
 
     def test_sparse_retention_keeps_the_last_complete_selection_group(self):
-        for prompt, checkpoint in [(50096, 47040), (98304, 97216)]:
-            with self.subTest(prompt=prompt):
-                self.check_prompt_reuse(prompt, checkpoint)
+        for page, ratio, prompt, reader, checkpoint in [
+                (784, 6, 50096, 50096, 47040),
+                (784, 6, 98304, 98304, 97216),
+                (832, 6, 98304, 98304, 97344),
+                (1568, 12, 23537, 28760, 21952),
+                (1568, 12, 24576, 26000, 23520)]:
+            with self.subTest(page=page, prompt=prompt):
+                self.check_prompt_reuse(page, ratio, prompt, reader, checkpoint)
 
-    def check_prompt_reuse(self, prompt, checkpoint):
+    def check_prompt_reuse(self, page, ratio, prompt, reader, checkpoint):
         from vllm.v1.core.sched.scheduler import Scheduler
         from vllm.v1.request import RequestStatus
 
-        page = 784
         km, request = self.cache(page, retention=0)
-        policy = PrefixPolicy(BFLAConfig(), 6, True, page)
+        policy = PrefixPolicy(BFLAConfig(), ratio, True, page)
         protect_cache(km, policy, page)
         sched = SimpleNamespace(
             kv_cache_manager=km, cache_config=SimpleNamespace(block_size=page),
@@ -69,13 +73,17 @@ class HybridPrefixCache(unittest.TestCase):
             self.assertIsNotNone(km.allocate_slots(donor, n))
             donor.num_computed_tokens += n
             ends.append(donor.num_computed_tokens)
-        self.assertEqual(ends[-3:], [checkpoint, prompt // page * page, prompt])
-        self.assertTrue(all(end % policy.checkpoint_stride == 0 for end in ends[:-2]))
+        stops = sorted({checkpoint, prompt // page * page, prompt})
+        self.assertEqual(ends[-len(stops):], stops)
+        self.assertTrue(all(end % policy.checkpoint_stride == 0
+                            for end in ends if end <= checkpoint))
         km.free(donor)
         km.new_step_starts()
-        blocks, hit, _ = km.get_computed_blocks(request('reader', tokens[:-1] + [7]))
+        ids = tokens[:-12] + [7] * 12 if reader == prompt else list(range(reader))
+        blocks, hit, _ = km.get_computed_blocks(request('reader', ids))
         self.assertEqual(hit, checkpoint)
-        self.assertFalse(blocks.blocks[0][hit // page - 1].is_null)
+        for group in blocks.blocks:
+            self.assertFalse(group[hit // page - 1].is_null)
         for ids in (tokens[:checkpoint - 1] + [9] * 1000, tokens[:checkpoint + 1]):
             self.assertEqual(km.get_computed_blocks(request('short', ids))[1], 0)
 

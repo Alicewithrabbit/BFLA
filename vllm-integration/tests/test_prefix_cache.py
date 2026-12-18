@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Chong WU
 # SPDX-License-Identifier: Apache-2.0
 import unittest
+from math import lcm
 from types import SimpleNamespace as NS
 
 from bfla import BFLAConfig
@@ -229,6 +230,7 @@ class SchedulingPolicyTest(unittest.TestCase):
                 s = self.scheduler(ratio, page, slots, hybrid=hybrid)
                 p = _policy_for_scheduler(s, BFLAConfig())
                 self.assertEqual(p.aligned_chunks, aligned)
+                self.assertEqual(p.checkpoint_stride, lcm(p.period, page if hybrid else 1))
                 self.assertEqual(p.limit(Request(32000)) % p.period, 0)
                 self.assertGreater(p.limit(Request(32000)), 0)
                 if aligned:
