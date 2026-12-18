@@ -22,6 +22,10 @@ class PrefixPolicy:
         rows = self.config.query_tile_rows
         return rows // gcd(rows, self.ratio)
 
+    @property
+    def checkpoint_stride(self):
+        return lcm(self.period, self.final_page)
+
     def limit(self, request):
         if (request.num_preemptions or request.resumable or request.mm_features
                 or request.prompt_embeds is not None):
@@ -34,11 +38,10 @@ class PrefixPolicy:
         elif prompt <= self.config.short_full_threshold:
             end = min(prompt, self.config.k_min)
         else:
-            # A hybrid scheduler can make an extra stop at the final physical
-            # page even when its regular single-slot stride is tile-aligned.
-            end = min(tail_boundary(prompt, self.ratio, self.config),
-                      prompt // self.final_page * self.final_page)
-        return end - end % self.period
+            end = tail_boundary(prompt, self.ratio, self.config)
+        end = min(end, getattr(request, '_bfla_first_split', end))
+        alignment = self.checkpoint_stride if self.aligned_chunks else self.period
+        return end - end % alignment
 
 
 def _policy_for_scheduler(scheduler, config):
@@ -54,10 +57,9 @@ def _policy_for_scheduler(scheduler, config):
     page = scheduler.block_size if scheduler.need_mamba_block_aligned_split else 1
     step = budget // page * page
     threshold = sched.long_prefill_token_threshold
-    # A hybrid aligned scheduler can vary chunk sizes without changing tile
-    # membership. With a single slot the regular chunk stride is known as well.
-    aligned = (scheduler.need_mamba_block_aligned_split and page % period == 0
-               and budget >= page and (not threshold or threshold >= page))
+    stride = lcm(page, period)
+    aligned = (scheduler.need_mamba_block_aligned_split and budget >= stride
+               and (not threshold or threshold >= stride))
     if sched.max_num_seqs == 1 and not threshold and step and step % period == 0:
         aligned = True
     if not sched.enable_chunked_prefill and not threshold and page == 1:
@@ -71,6 +73,44 @@ def _policy_for_scheduler(scheduler, config):
         return None
     return PrefixPolicy(config, ratio, aligned and config.short_full_threshold <= config.k_min,
                         page if page % period else 1)
+
+
+def _align_hybrid_checkpoints(scheduler, policy):
+    """Keep a resumable state where a native page and a selection group both end."""
+    split = scheduler._mamba_block_aligned_split
+    coordinator = scheduler.kv_cache_manager.coordinator
+    boundaries = coordinator.get_replay_boundaries
+    stride = policy.checkpoint_stride
+
+    @wraps(split)
+    def aligned_split(request, num_new_tokens, num_new_local_computed_tokens=0,
+                      num_external_computed_tokens=0):
+        count = split(request, num_new_tokens, num_new_local_computed_tokens,
+                      num_external_computed_tokens)
+        start = (request.num_computed_tokens + num_new_local_computed_tokens
+                 + num_external_computed_tokens)
+        if not count or start >= request.num_prompt_tokens or start % stride:
+            return count
+        checkpoint = policy.limit(request)
+        if start >= checkpoint:
+            return count
+        # As with a partial native page, defer a short residual grant. A
+        # full scheduling step can fit at least one stride by construction.
+        if num_new_tokens < stride:
+            return 0
+        if count < stride:
+            return count  # Mandatory earlier stop imposed by vLLM.
+        return min(count - count % stride, checkpoint - start)
+
+    @wraps(boundaries)
+    def replay_boundaries(request):
+        native = boundaries(request)
+        checkpoint = policy.limit(request)
+        # Sparse state retention otherwise discards the earlier chunk end.
+        return (*native, checkpoint) if checkpoint and checkpoint not in native else native
+
+    scheduler._mamba_block_aligned_split = aligned_split
+    coordinator.get_replay_boundaries = replay_boundaries
 
 
 class _Publication:
@@ -90,8 +130,7 @@ def protect_cache(manager, policy, hash_size):
     def limit(request):
         if policy is None:
             return 0
-        end = policy.limit(request)
-        return min(end, getattr(request, '_bfla_first_split', end))
+        return policy.limit(request)
 
     def cache_blocks(request, num_computed_tokens):
         end = limit(request)
@@ -131,7 +170,7 @@ def protect_cache(manager, policy, hash_size):
                         request, 'kv_cache_report_mode', 'incremental') == 'full':
                     manager.coordinator.emit_cached_block_events(request, blocks)
                 junction = min(cap, hit + uncached) if uncached else 0
-                junction -= junction % lcm(policy.period, policy.final_page)
+                junction -= junction % policy.checkpoint_stride
                 return manager.create_kv_cache_blocks(blocks), hit, junction if junction > hit else 0
         return manager.empty_kv_cache_blocks, 0, 0
 
@@ -229,6 +268,8 @@ def install_scheduler(scheduler_cls):
         from .settings import Settings
         policy = _policy_for_scheduler(self, Settings.from_env().config)
         protect_cache(manager, policy, self.hash_block_size)
+        if policy is not None and policy.aligned_chunks and policy.final_page > 1:
+            _align_hybrid_checkpoints(self, policy)
         if policy is not None and self.scheduler_config.max_num_seqs > 1:
             _guard_recomputed_batches(self, policy)
 

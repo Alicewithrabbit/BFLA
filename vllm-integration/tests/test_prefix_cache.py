@@ -223,7 +223,7 @@ class SchedulingPolicyTest(unittest.TestCase):
     def test_common_serving_geometries(self):
         from bfla_vllm.prefix_cache import _policy_for_scheduler
         for ratio,page,slots,hybrid,aligned in [(12,1568,4,True,True),
-                (6,784,1,True,True),(6,784,4,True,False),
+                (6,784,1,True,True),(6,784,32,True,True),(6,832,32,True,True),
                 (4,16,1,False,True),(4,16,4,False,False)]:
             with self.subTest(ratio=ratio,page=page,slots=slots):
                 s = self.scheduler(ratio, page, slots, hybrid=hybrid)
@@ -235,6 +235,43 @@ class SchedulingPolicyTest(unittest.TestCase):
                     self.assertGreater(p.limit(Request(32000)), 30000)
                 else:
                     self.assertLess(p.limit(Request(32000)), 2048)
+
+    def test_hybrid_chunk_budget_must_fit_a_common_boundary(self):
+        from bfla_vllm.prefix_cache import _policy_for_scheduler
+        s = self.scheduler(6, 784, 32)
+        for budget, threshold, aligned in [(3135, 0, False), (3136, 0, True),
+                                            (16384, 3135, False), (16384, 3136, True)]:
+            with self.subTest(budget=budget, threshold=threshold):
+                s.max_num_scheduled_tokens = budget
+                s.scheduler_config.long_prefill_token_threshold = threshold
+                policy = _policy_for_scheduler(s, BFLAConfig())
+                self.assertEqual(policy.aligned_chunks, aligned)
+
+    def test_hybrid_checkpoints_use_the_page_and_tile_period(self):
+        from bfla_vllm.prefix_cache import _policy_for_scheduler, _align_hybrid_checkpoints
+        s = self.scheduler(6, 784, 32)
+        s.kv_cache_manager = Cache()
+        co = s.kv_cache_manager.coordinator
+        co.get_replay_boundaries = lambda req: (req.num_prompt_tokens - 1,)
+        s._mamba_block_aligned_split = lambda req, n, local=0, external=0: n
+        p = _policy_for_scheduler(s, BFLAConfig())
+        _align_hybrid_checkpoints(s, p)
+        req = Request(50096)
+        req.num_computed_tokens = 0
+        step = s._mamba_block_aligned_split
+        self.assertEqual(co.get_replay_boundaries(req), (50095, 47040))
+        self.assertEqual(step(req, 19 * 784), 16 * 784)
+        self.assertEqual(step(req, 7 * 784, 16 * 784), 4 * 784)
+        self.assertEqual(step(req, 3 * 784), 0)
+        self.assertEqual(step(req, 4 * 784), 4 * 784)
+        self.assertEqual(step(req, 0), 0)
+        self.assertEqual(step(req, 3 * 784, 47040), 3 * 784)
+        req.num_computed_tokens = 50096
+        self.assertEqual(step(req, 1), 1)
+        req.num_computed_tokens = 0
+        req.num_preemptions = 1
+        self.assertEqual(step(req, 19 * 784), 19 * 784)
+        self.assertEqual(co.get_replay_boundaries(req), (50095,))
 
     def test_no_cross_request_lookup_for_speculative_or_microbatched_steps(self):
         from bfla_vllm.prefix_cache import _policy_for_scheduler

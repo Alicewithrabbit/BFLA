@@ -71,10 +71,13 @@ For local automatic prefix caching, the adapter shares prompt pages up to a
 complete query-selection group before the protected tail. vLLM checks that a
 checkpoint at the chosen length is resident in every cache group. Pages
 computed by native decode and pages covering the protected tail remain
-private to their producing computation. With variable chunks that can split
-selection groups, reuse is limited to the initial range with full causal
-support. Short prompts can share full-support pages. External KV connectors
-retain their native transfer and caching protocol.
+private to their producing computation. When a hybrid KV page ends inside a
+selection group, the adapter aligns reusable chunks to a multiple of both
+the page size and the selection period. It retains the last such checkpoint
+before the protected tail. A smaller remaining step budget defers that chunk.
+If a full step cannot fit a common boundary, reuse is limited to the initial
+range with full causal support. External KV connectors retain their native
+transfer and caching protocol.
 
 Prefill completion, request removal and
 preemption release the associated compact indices. With a single KV cache
