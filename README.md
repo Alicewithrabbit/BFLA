@@ -60,12 +60,12 @@ plan reuse and CUDA Graph capture.
 
 | Property | Support |
 |---|---|
-| Device / QKV dtype | SM90, BF16; SM90a compilation target |
-| Head geometry | D256/global GQA ratio 6 or 12; D512/global ratio 4 |
+| Device / query dtype | SM90, BF16; SM90a compilation target |
+| Head geometry | D256/global GQA ratios 6, 8 and 12; D512/global ratio 4 |
 | D512 local heads | (Hq,Hkv) = (8,2), (4,1), (2,1) |
 | Requests | B ≥ 1, ragged lengths |
 | Prefix/extend | D256/D512 explicit query/KV/full-prompt lengths |
-| Native paged KV | BF16 strided K/V views with explicit page tables |
+| Native paged KV | BF16 strided K/V views; packed NVFP4 for D256/G8 |
 | Semantics | Causal, no soft cap/custom mask; original per-row softmax |
 | Index configuration | DI64/128/256; FP8/BF16; block64/128/256; M128/256/512 |
 | Per-request capacity | Up to 1,000,000 visible KV tokens, 16,384 candidate blocks and 2,048 selected blocks |

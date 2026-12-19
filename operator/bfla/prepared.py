@@ -75,9 +75,12 @@ def _overlap(a, b):
 class BFLAPrefillPlan:
     def __init__(self, q, k, v, scale, *, request_lengths, head_layout, all_reduce=None,
                  kv_lengths=None, prompt_lengths=None, kv_padded=False,
-                 kv_page_offsets=None, kv_page_table=None, config=BFLAConfig()):
+                 kv_page_offsets=None, kv_page_table=None, config=BFLAConfig(), kv_format='bf16'):
         self.config, self.heads = config, head_layout
         self.paged = kv_page_table is not None
+        if kv_format not in ('bf16', 'nvfp4') or (kv_format == 'nvfp4' and not self.paged):
+            raise ValueError('NVFP4 storage requires native paged KV')
+        self.nvfp4 = kv_format == 'nvfp4'
         if self.paged and (kv_padded or kv_page_offsets is not None):
             raise ValueError("native pages and contiguous padded segments are mutually exclusive")
         self.lengths = tuple(request_lengths)
@@ -86,8 +89,11 @@ class BFLAPrefillPlan:
         supports(head_layout, config, device_capability=_device_capability(q),
             dtype=str(q.dtype).removeprefix('torch.'), request_lengths=self.lengths,
             kv_lengths=self.kv_lengths, prompt_lengths=self.prompt_lengths,
-            kv_layout='paged' if self.paged else ('padded' if kv_padded else 'ragged')).require()
+            kv_layout='paged_nvfp4' if self.nvfp4 else
+                      ('paged' if self.paged else ('padded' if kv_padded else 'ragged'))).require()
         self.n, self.hq, self.hk, self.d = sum(self.lengths), head_layout.local_hq, head_layout.local_hkv, head_layout.head_dim
+        self.cache_width = self.d // 2 + self.d // 16 if self.nvfp4 else self.d
+        self.cache_dtype = torch.uint8 if self.nvfp4 else torch.bfloat16
         key_rows = sum((n+63)//64*64 if kv_padded else n for n in self.kv_lengths)
         self.arena = kv_page_offsets is not None
         if self.arena:
@@ -95,10 +101,10 @@ class BFLAPrefillPlan:
                 raise ValueError('explicit page offsets require padded block64 storage')
             key_rows = k.shape[0]
         if (q.shape != (self.n,self.hq,self.d) or (not self.paged and k.shape != (key_rows,self.hk,self.d)) or
-            (self.paged and (k.ndim != 4 or k.shape[1]<1 or k.shape[2:] != (self.hk,self.d))) or v.shape != k.shape or
-            any(x.device != q.device or x.dtype != torch.bfloat16 or not _tma_aligned(x)
-                for x in (q,k,v))):
-            raise ValueError('Q/K/V must match packed BF16 geometry and TMA alignment')
+            (self.paged and (k.ndim != 4 or k.shape[1]<1 or k.shape[2:] != (self.hk,self.cache_width))) or
+            q.dtype != torch.bfloat16 or not _tma_aligned(q) or v.shape != k.shape or
+            any(x.device != q.device or x.dtype != self.cache_dtype or not _tma_aligned(x) for x in (k,v))):
+            raise ValueError('Q/K/V must match the declared storage format, head geometry and alignment')
         if (self.d == 512 and any(not x.is_contiguous() for x in ((q,) if self.paged else (q,k,v)))) or (
             head_layout.tp_size == 1 and not q.is_contiguous()):
             raise ValueError('this feature/attention variant requires contiguous inputs')
@@ -147,7 +153,8 @@ class BFLAPrefillPlan:
         self.capacity = config.block_count(max(self.kv_lengths))
         self.nb = (max(self.kv_lengths)+config.pool_block_size-1)//config.pool_block_size
         with torch.cuda.device(q.device):
-            self.attn = (build.paged_attention if self._uses_paged_attention else build.attention)(self.d)
+            if not self.nvfp4:
+                self.attn = (build.paged_attention if self._uses_paged_attention else build.attention)(self.d)
             if self.selector_batches:
                 maxq = max(len(b.query_indices) for b in self.spec.batches)
                 maxgroups = max(len(b.groups) for b in self.spec.batches)
@@ -189,8 +196,8 @@ class BFLAPrefillPlan:
     def bind_paged_kv(self, k, v, table, *, request_rows=None):
         """Bind physical pages; selections and causal boundaries remain logical."""
         if (not self.paged or k.ndim != 4 or k.shape != v.shape or
-                k.shape[1:] != (self.page_size,self.hk,self.d) or
-                any(x.dtype != torch.bfloat16 or x.device != self.device or not _tma_aligned(x)
+                k.shape[1:] != (self.page_size,self.hk,self.cache_width) or
+                any(x.dtype != self.cache_dtype or x.device != self.device or not _tma_aligned(x)
                     for x in (k,v)) or
                 table.ndim!=2 or (request_rows is None and table.shape[0]!=len(self.lengths)) or
                 table.shape[1]<self.native_table.shape[1] or table.dtype!=torch.int32 or table.device!=self.device):
@@ -271,12 +278,16 @@ class BFLAPrefillPlan:
                 blocks = (n+c.pool_block_size-1)//c.pool_block_size
                 pool, scales = self.pool[r.pool_start:r.pool_start+blocks], self.scales[r.pool_start:r.pool_start+blocks]
                 if self.paged:
-                    from ._kernels.paged import read_key_window
+                    if self.nvfp4:
+                        from ._kernels.nvfp4 import read_key_window
+                    else:
+                        from ._kernels.paged import read_key_window
                     state = IndexPoolState(c) if key_states is None else key_states[ri]
                     def reader(a,b):
                         return read_key_window(k,self.native_table[ri],a,b,self.key_scratch)
                     refreshed.append(state.populate_from_reader(self.features,n,reader,self.key_features,
-                        pool,scales,key_shape=(self.hk,self.d),key_dtype=k.dtype,window=KEY_READER_ROWS))
+                        pool,scales,key_shape=(self.hk,self.d),key_dtype=self.key_scratch.dtype,
+                        storage_dtype=k.dtype,window=KEY_READER_ROWS))
                 elif key_states is None:
                     self.features.key(k[start:start+n],self.key_features)
                     pool_features(self.key_features,pool,scales,n,c)
@@ -323,6 +334,11 @@ class BFLAPrefillPlan:
                 _signature(target) != _signature(self.out) or not target.is_contiguous()
                 or target.data_ptr() % 16 or any(_overlap(target,x) for x in (q,k,v))):
             raise ValueError('attention inputs/output differ from prepared binding')
+        if self.nvfp4:
+            from ._kernels.nvfp4 import attention
+            attention(q, k, v, target, self.lse, self.csr, self.ids, self.table, self.used,
+                      self.cu_q, self.cu_tiles, self.tiles, self.layout['max_rows'], self.scale)
+            return target
         if self.kpad is not None:
             for r,start,page in zip(self.spec.requests,self.key_starts,self.layout['request_page_offsets']):
                 self.kpad[page*64:page*64+r.key_length].copy_(k[start:start+r.key_length])

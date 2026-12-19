@@ -191,5 +191,28 @@ class PreparedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.bind_paged_kv(invalid,v,table)
 
+    def test_nvfp4_pages_use_bounded_key_scratch_and_the_selected_consumer(self):
+        heads = HeadLayout.create(16, 2, 256)
+        q = torch.empty(35, 16, 256, dtype=torch.bfloat16)
+        cache = torch.empty(512, 2, 64, 288, dtype=torch.uint8)
+        k, v = cache.transpose(1, 2).split(144, -1)
+        table = torch.arange(512, dtype=torch.int32)[None, :]
+        kwargs = dict(request_lengths=(35,), kv_lengths=(32768,), prompt_lengths=(65536,),
+                      head_layout=heads, kv_page_table=table)
+        with self.assertRaises(ValueError):
+            self.prepared.BFLAPrefillPlan(q, k, v, .0625, **kwargs)
+        plan = self.prepared.BFLAPrefillPlan(q, k, v, .0625, kv_format='nvfp4', **kwargs)
+        self.assertEqual(tuple(plan.key_scratch.shape), (16384, 2, 256))
+        self.assertEqual(plan.key_scratch.dtype, torch.bfloat16)
+        self.assertIsNone(plan.kpad)
+        self.assertIsNone(plan.vpad)
+        self.prepared.build.paged_attention.assert_not_called()
+        with patch('bfla._kernels.nvfp4.attention') as consumer:
+            plan.run_attention(q, k, v)
+            self.assertIs(consumer.call_args.args[5], plan.csr)
+            self.assertIs(consumer.call_args.args[6], plan.ids)
+        with self.assertRaises(ValueError):
+            plan.bind_paged_kv(k[..., :128], v[..., :128], table)
+
 
 if __name__=='__main__': unittest.main()

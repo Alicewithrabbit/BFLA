@@ -54,7 +54,7 @@ class IndexPoolState:
                                         //self.config.pool_block_size*self.config.pool_block_size))
 
     def populate_from_reader(self, features, length, reader, scratch, out_pool, out_scales,
-                             *, key_shape, key_dtype, window=KEY_READER_ROWS):
+                             *, key_shape, key_dtype, storage_dtype=None, window=KEY_READER_ROWS):
         """Refresh compact state using bounded original-key windows.
 
         ``reader(start, end)`` returns contiguous logical K rows on the caller's
@@ -77,7 +77,7 @@ class IndexPoolState:
             out_scales.shape != (nb,) or out_scales.dtype != torch.float32 or
             any(x.device != device for x in (scratch,out_scales))):
             raise ValueError('pooled index dtype/dimension/capacity differs from configuration')
-        identity = (c, key_dtype, device, tuple(key_shape), scratch.dtype,
+        identity = (c, key_dtype, storage_dtype or key_dtype, device, tuple(key_shape), scratch.dtype,
                     getattr(features, 'layout', None))
         if self.identity != identity:
             self.reset()

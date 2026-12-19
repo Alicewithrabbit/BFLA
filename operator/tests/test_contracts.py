@@ -30,6 +30,24 @@ class ConfigContract(unittest.TestCase):
         h = self.Heads.create(48, 8, 256)
         self.assertTrue(self.supports(h, request_lengths=(8192,)).supported)
 
+    def test_d256_g8_paged_formats_and_packed_tile_mapping(self):
+        from bfla.planning import make_plan
+        for tp, rank in ((1, 0), (2, 0), (2, 1)):
+            heads = self.Heads.create(16, 2, 256, tp, rank)
+            lengths = dict(request_lengths=(35, 16384), kv_lengths=(8193, 32768),
+                           prompt_lengths=(16384, 32768))
+            for layout in ('ragged', 'paged', 'paged_nvfp4'):
+                result = self.supports(heads, kv_layout=layout, **lengths)
+                self.assertTrue(result.supported, result.reasons)
+            spec = make_plan(heads=heads, native_paged=True, **lengths)
+            self.assertEqual([(g.first, g.last) for g in spec.groups if g.request == 0],
+                             [(8158, 8173), (8174, 8189), (8190, 8192)])
+            self.assertEqual(spec.requests[1].sparse_rows, 16384 - 128)
+            self.assertEqual(len(spec.counts), spec.layout['cu_tiles'][-1])
+        for heads in (self.Heads.create(8, 2, 512), self.Heads.create(24, 2, 256)):
+            self.assertFalse(self.supports(heads, request_lengths=(8192,),
+                                           kv_layout='paged_nvfp4').supported)
+
     def test_unsupported_semantics_return_specific_reasons(self):
         h = self.Heads.create(24, 4, 256)
         r = self.supports(h, request_lengths=(8192,), dtype='float16', causal=False)

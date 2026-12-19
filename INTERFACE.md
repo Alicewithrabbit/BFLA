@@ -69,6 +69,12 @@ with a partial final tile use the paged consumer to mask inactive lanes.
 Index building reads K in windows of at most 16K rows. Rebinding happens outside capture; each visible
 logical row maps to a valid physical page.
 
+For D256/G8, `kv_format="nvfp4"` accepts paged `uint8` K and V views with
+144 bytes per head row. The first 128 bytes hold E2M1 pairs (even channel
+in the low nibble). The final 16 bytes hold one E4M3 scale per 16 channels.
+The indexer decodes K in bounded windows. Attention decodes K and V from
+the selected logical blocks. Q and the output use BF16.
+
 For TP>1, `all_reduce(tensor)` returns the global **sum** on the current stream;
 reduction precedes nonlinear normalization. Replicated KV heads are weighted to
 avoid double counting. Raw KV and softmax outputs remain local to each rank.
